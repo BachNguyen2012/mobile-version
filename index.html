@@ -49,13 +49,13 @@
     }
     .hint {
       font-size: 10px;
-      color: rgba(255, 255, 255, 0.38);
+      color: rgba(255, 255, 255, 0.42);
       pointer-events: none;
     }
     #fs-btn {
       background: rgba(20, 20, 26, 0.78);
-      color: rgba(255, 255, 255, 0.82);
-      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: rgba(255, 255, 255, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.18);
       border-radius: 6px;
       padding: 5px 10px;
       font-family: inherit;
@@ -81,8 +81,8 @@
 
   <script>
     const FPS = 60, DURATION = 17.0;
-    const CW = 7, CH = 13;
-    const OY = 2;
+    const BASE_CW = 7, BASE_CH = 13;
+    const BASE_OY = 2;
 
     const MESSAGE = "Chúc chị Su sinh nhật vui vẻ😊";
     const SCRIPT_STACK = '"Honeybee", "Segoe Script", "Gabriola", "Comic Sans MS", cursive, sans-serif';
@@ -213,12 +213,11 @@
     const glowCanvas = document.createElement("canvas");
     const glowCtx = glowCanvas.getContext("2d", { alpha: false });
     const inkCanvas = document.createElement("canvas");
-    inkCanvas.height = 180;
     const inkCtx = inkCanvas.getContext("2d");
     const penCanvas = document.createElement("canvas");
-    penCanvas.height = 180;
     const penCtx = penCanvas.getContext("2d");
 
+    let dpr = 1, CW = 7, CH = 13, OY = 2, INK_H = 180;
     let W = 450, H = 975, COLS = 64, ROWS = 75, CELLS = COLS * ROWS, OX = 0;
     let EC = 32, ER = 38, HEAD_X = 225, HEAD_Y = 310, STEM_BOTTOM = 720, WORD_Y = 740;
     let noiseArr, birthArr, meltArr, velXArr, velYArr, stars;
@@ -228,20 +227,26 @@
     let inkData, inkX0 = 0, inkX1 = 100, msgFontSize = 34;
 
     function rebuildInkMask() {
+      INK_H = Math.round(180 * dpr);
       inkCanvas.width = W;
+      inkCanvas.height = INK_H;
       penCanvas.width = W;
-      inkCtx.clearRect(0, 0, W, 180);
-      msgFontSize = Math.round(clamp((W * 0.88) / 14.5, 20, 38));
-      inkCtx.font = `400 ${msgFontSize}px ${SCRIPT_STACK}`;
+      penCanvas.height = INK_H;
+
+      inkCtx.clearRect(0, 0, W, INK_H);
+      msgFontSize = Math.round(clamp((W * 0.88) / 14.5, 20 * dpr, 40 * dpr));
+      inkCtx.font = `600 ${msgFontSize}px ${SCRIPT_STACK}`;
       inkCtx.textAlign = "center";
       inkCtx.textBaseline = "middle";
       inkCtx.fillStyle = "#fff";
-      inkCtx.fillText(MESSAGE, W / 2, 90);
+      inkCtx.fillText(MESSAGE, W / 2, INK_H / 2);
 
-      inkData = inkCtx.getImageData(0, 0, W, 180).data;
+      inkData = inkCtx.getImageData(0, 0, W, INK_H).data;
       inkX0 = W; inkX1 = 0;
-      for (let x = 0; x < W; x++) {
-        for (let y = 0; y < 180; y++) {
+      const stepX = Math.max(1, dpr | 0);
+      const stepY = Math.max(1, dpr | 0);
+      for (let x = 0; x < W; x += stepX) {
+        for (let y = 0; y < INK_H; y += stepY) {
           if (inkData[(y * W + x) * 4 + 3] > 25) {
             if (x < inkX0) inkX0 = x;
             if (x > inkX1) inkX1 = x;
@@ -255,15 +260,23 @@
       const rect = frameEl.getBoundingClientRect();
       const fw = Math.max(280, rect.width || 450);
       const fh = Math.max(520, rect.height || 975);
-      const maxDim = 975;
-      const scale = Math.min(1, maxDim / Math.max(fw, fh));
-      W = Math.round(fw * scale);
-      H = Math.round(fh * scale);
+      dpr = clamp(window.devicePixelRatio || 1, 1, 2.5);
+
+      const maxDim = 2200;
+      const scale = Math.min(1, maxDim / Math.max(fw * dpr, fh * dpr));
+      const effDpr = dpr * scale;
+
+      W = Math.round(fw * effDpr);
+      H = Math.round(fh * effDpr);
       canvas.width = W;
       canvas.height = H;
 
-      glowCanvas.width = Math.max(1, (W / 6) | 0);
-      glowCanvas.height = Math.max(1, (H / 6) | 0);
+      CW = Math.max(5, Math.round(BASE_CW * effDpr));
+      CH = Math.max(9, Math.round(BASE_CH * effDpr));
+      OY = Math.max(2, Math.round(BASE_OY * effDpr));
+
+      glowCanvas.width = Math.max(1, (W / 5) | 0);
+      glowCanvas.height = Math.max(1, (H / 5) | 0);
 
       COLS = Math.max(30, (W / CW) | 0);
       ROWS = Math.max(32, (H / CH) | 0);
@@ -275,7 +288,7 @@
       HEAD_X = W / 2;
       HEAD_Y = H * 0.30;
       STEM_BOTTOM = H * 0.72;
-      WORD_Y = Math.max(0, Math.min(H - 180, (H * 0.73) | 0));
+      WORD_Y = Math.max(0, Math.min(H - INK_H, (H * 0.73) | 0));
 
       noiseArr = new Float32Array(CELLS);
       birthArr = new Float32Array(CELLS);
@@ -311,6 +324,7 @@
       gridB = new Float32Array(CELLS);
       zBuf = new Float32Array(CELLS);
 
+      dpr = effDpr;
       rebuildInkMask();
     }
 
@@ -341,17 +355,17 @@
       if (!(T_CURSOR <= t && t < T_FLAP + 1.2)) return;
       const targetX = OX + EC * CW + CW / 2;
       const targetY = OY + (ER + 1.5) * CH;
-      const startX = W + 30.0;
+      const startX = W + 30.0 * dpr;
       const startY = H * 0.72;
       const a = smooth(T_CURSOR, T_CLICK - 0.2, t);
       let px = startX + (targetX - startX) * a;
-      let py = startY + (targetY - startY) * a - 38 * Math.sin(Math.PI * a);
+      let py = startY + (targetY - startY) * a - 38 * dpr * Math.sin(Math.PI * a);
       if (t > T_FLAP) {
         const leave = smooth(T_FLAP, T_FLAP + 1.2, t);
-        px += 160 * leave;
-        py += 0.7 * 160 * leave;
+        px += 160 * dpr * leave;
+        py += 0.7 * 160 * dpr * leave;
       }
-      const e = 1.05 * (T_CLICK <= t && t < T_CLICK + 0.18 ? 0.8 : 1.0);
+      const e = 1.05 * dpr * (T_CLICK <= t && t < T_CLICK + 0.18 ? 0.8 : 1.0);
       const shape = [[0, 0], [0, 26], [7, 20], [12, 31], [16, 29], [11, 19], [19, 19]];
 
       ctx.beginPath();
@@ -363,7 +377,7 @@
       ctx.closePath();
       ctx.fillStyle = "rgb(250,250,250)";
       ctx.strokeStyle = "rgb(20,20,20)";
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = Math.max(1.5, 1.5 * dpr);
       ctx.fill();
       ctx.stroke();
     }
@@ -371,25 +385,26 @@
     function drawHandwrite(t) {
       if (t < T_WORD) return;
       const p = smooth(T_WORD, T_WORD + 2.4, t);
-      const edge = inkX0 + (inkX1 - inkX0 + 24) * p;
+      const edge = inkX0 + (inkX1 - inkX0 + 24 * dpr) * p;
       const beat = 1 + 0.08 * Math.sin(6 * t) * smooth(T_WORD + 2.4, T_WORD + 3.0, t);
 
-      penCtx.clearRect(0, 0, W, 180);
+      penCtx.clearRect(0, 0, W, INK_H);
       penCtx.save();
       penCtx.beginPath();
-      penCtx.rect(0, 0, Math.max(0, edge), 180);
+      penCtx.rect(0, 0, Math.max(0, edge), INK_H);
       penCtx.clip();
-      penCtx.font = `400 ${msgFontSize}px ${SCRIPT_STACK}`;
+      penCtx.font = `600 ${msgFontSize}px ${SCRIPT_STACK}`;
       penCtx.textAlign = "center";
       penCtx.textBaseline = "middle";
-      penCtx.fillStyle = toRgbStr(1.0 * beat, 0.22 * beat, 0.32 * beat);
-      penCtx.fillText(MESSAGE, W / 2, 90);
+      penCtx.fillStyle = toRgbStr(1.0 * beat, 0.24 * beat, 0.34 * beat);
+      penCtx.fillText(MESSAGE, W / 2, INK_H / 2);
       penCtx.restore();
 
       if (p < 1) {
         const c = Math.min(edge | 0, inkX1);
         let sumY = 0, cnt = 0;
-        for (let y = 0; y < 180; y++) {
+        const stepY = Math.max(1, dpr | 0);
+        for (let y = 0; y < INK_H; y += stepY) {
           for (let dx = -3; dx <= 0; dx++) {
             const xx = c + dx;
             if (xx >= 0 && xx < W && inkData[(y * W + xx) * 4 + 3] > 76) {
@@ -400,12 +415,13 @@
         }
         if (cnt > 0) {
           const yy = sumY / cnt;
-          const grad = penCtx.createRadialGradient(c, yy, 0, c, yy, 12);
-          grad.addColorStop(0, "rgba(255, 220, 228, 0.95)");
+          const rad = 12 * dpr;
+          const grad = penCtx.createRadialGradient(c, yy, 0, c, yy, rad);
+          grad.addColorStop(0, "rgba(255, 225, 232, 0.95)");
           grad.addColorStop(1, "rgba(255, 90, 120, 0)");
           penCtx.fillStyle = grad;
           penCtx.beginPath();
-          penCtx.arc(c, yy, 12, 0, Math.PI * 2);
+          penCtx.arc(c, yy, rad, 0, Math.PI * 2);
           penCtx.fill();
         }
       }
@@ -558,18 +574,18 @@
 
       if (t >= T_STEM) {
         const grow = smooth(T_STEM, T_STEM + 1.3, t);
-        const spanY = Math.max(40, STEM_BOTTOM - HEAD_Y - 28);
+        const spanY = Math.max(40 * dpr, STEM_BOTTOM - HEAD_Y - 28 * dpr);
         const ys = [];
         for (let y = STEM_BOTTOM; y > STEM_BOTTOM - spanY * grow; y -= CH / 2) {
           ys.push(y);
         }
         for (let i = 0; i < ys.length; i++) {
           const y = ys[i];
-          const x = HEAD_X + 10 * Math.sin((y - HEAD_Y) / 85);
-          const xPrev = HEAD_X + 10 * Math.sin((ys[Math.max(0, i - 1)] - HEAD_Y) / 85);
-          const xNext = HEAD_X + 10 * Math.sin((ys[Math.min(ys.length - 1, i + 1)] - HEAD_Y) / 85);
+          const x = HEAD_X + 10 * dpr * Math.sin((y - HEAD_Y) / (85 * dpr));
+          const xPrev = HEAD_X + 10 * dpr * Math.sin((ys[Math.max(0, i - 1)] - HEAD_Y) / (85 * dpr));
+          const xNext = HEAD_X + 10 * dpr * Math.sin((ys[Math.min(ys.length - 1, i + 1)] - HEAD_Y) / (85 * dpr));
           const slope = (i > 0 && i < ys.length - 1) ? (xNext - xPrev) * 0.5 : (xNext - xPrev);
-          const ch = Math.abs(slope) < 1.2 ? "|" : (slope > 0 ? "/" : "\\");
+          const ch = Math.abs(slope) < 1.2 * dpr ? "|" : (slope > 0 ? "/" : "\\");
           put(Math.round((y - OY) / CH), Math.round((x - OX) / CW), ch, GREEN[0] * 0.9, GREEN[1] * 0.9, GREEN[2] * 0.9);
         }
 
@@ -580,13 +596,13 @@
           const [yb, side, startT] = leaves[li];
           const f = smooth(startT, startT + 0.7, t);
           if (f <= 0) continue;
-          const xb = HEAD_X + 10 * Math.sin((yb - HEAD_Y) / 85);
+          const xb = HEAD_X + 10 * dpr * Math.sin((yb - HEAD_Y) / (85 * dpr));
           for (let si = 0; si < 16; si++) {
             const s = si / 15;
             for (let wi = 0; wi < 4; wi++) {
               const w = -1 + (2 * wi) / 3;
-              const lx = xb + side * s * 62 * f;
-              const ly = yb - s * 30 * f + w * 9 * f * Math.sin(Math.PI * s);
+              const lx = xb + side * s * 62 * dpr * f;
+              const ly = yb - s * 30 * dpr * f + w * 9 * dpr * f * Math.sin(Math.PI * s);
               const ch = Math.abs(w) < 0.25 ? "-" : (side > 0 ? "/" : "\\");
               const lum = (0.5 + 0.5 * (1 - Math.abs(w))) * 0.9;
               put(Math.round((ly - OY) / CH), Math.round((lx - OX) / CW), ch, GREEN[0] * lum, GREEN[1] * lum, GREEN[2] * lum);
@@ -598,7 +614,7 @@
         if (bloom > 0) {
           zBuf.fill(-1e9);
           const thMin = 15 * Math.PI - bloom * 15.6 * Math.PI;
-          const baseScale = clamp(W * 0.28, 72, 118);
+          const baseScale = clamp(W * 0.28, 72 * dpr, 118 * dpr);
           const scale = baseScale * (0.35 + 0.65 * bloom);
           const cy = Math.cos(TILT), sy = Math.sin(TILT);
           const ca = Math.cos(t * 0.45), sa = Math.sin(t * 0.45);
@@ -719,7 +735,7 @@
       glowCtx.drawImage(canvas, 0, 0, glowCanvas.width, glowCanvas.height);
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
-      ctx.globalAlpha = 0.22;
+      ctx.globalAlpha = 0.09;
       ctx.drawImage(glowCanvas, 0, 0, W, H);
       ctx.restore();
 
