@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Tặng chị su nèee</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100dvh;
+      background: #000;
+      overflow: hidden;
+      font-family: Consolas, "Courier New", monospace;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #phone-frame {
+      position: relative;
+      height: 100dvh;
+      max-height: 100dvh;
+      aspect-ratio: 9 / 19.5;
+      max-width: 100vw;
+      background: #000;
+      overflow: hidden;
+    }
+    @media (max-aspect-ratio: 9/19.5) {
+      #phone-frame {
+        width: 100vw;
+        height: 100dvh;
+        aspect-ratio: auto;
+      }
+    }
+    #scene {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .top-bar {
+      position: fixed;
+      top: max(10px, env(safe-area-inset-top));
+      right: max(12px, env(safe-area-inset-right));
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      user-select: none;
+    }
+    .hint {
+      font-size: 10px;
+      color: rgba(255, 255, 255, 0.38);
+      pointer-events: none;
+    }
+    #fs-btn {
+      background: rgba(20, 20, 26, 0.78);
+      color: rgba(255, 255, 255, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+    #fs-btn:hover {
+      background: rgba(255, 90, 120, 0.22);
+      color: #fff;
+      border-color: rgba(255, 90, 120, 0.55);
+    }
+  </style>
+</head>
+<body>
+  <div id="phone-frame">
+    <canvas id="scene"></canvas>
+  </div>
+  <div class="top-bar">
+    <span class="hint">Tap: open · R: replay · F: fullscreen</span>
+    <button id="fs-btn" type="button" aria-label="Toggle fullscreen">⛶ Fullscreen</button>
+  </div>
+
+  <script>
+    const FPS = 60, DURATION = 17.0;
+    const CW = 7, CH = 13;
+    const OY = 2;
+
+    const MESSAGE = "Chúc chị Su sinh nhật vui vẻ😊";
+    const SCRIPT_STACK = '"Honeybee", "Segoe Script", "Gabriola", "Comic Sans MS", cursive, sans-serif';
+
+    const T_ENVELOPE = 0.2, T_HEART = 2.2, T_CURSOR = 3.0, T_CLICK = 4.6;
+    const T_FLAP = 4.9, T_DISSOLVE = 6.4, T_STEM = 7.0, T_BLOOM = 8.2, T_WORD = 11.6;
+
+    const PAPER = [0.95, 0.90, 0.84];
+    const HEART_PINK = [1.0, 0.40, 0.78];
+    const VIOLET = [0.66, 0.40, 1.0];
+    const RED = [1.0, 0.10, 0.16];
+    const GREEN = [0.30, 0.85, 0.40];
+
+    const LEVELS = [".,:'`", ";-~=+<>", "()[]{}|/\\", "aeonuvxzcsr", "$&8%#@B0QS"];
+    const EW = 24, EH = 11, TIP = 0.58;
+    const TILT = 55 * Math.PI / 180;
+
+    function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
+    function smooth(a, b, x) {
+      const t = clamp((x - a) / (b - a), 0, 1);
+      return t * t * (3 - 2 * t);
+    }
+    function mulberry32(seed) {
+      let a = seed >>> 0;
+      return function () {
+        a |= 0; a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    function randn(rng) {
+      const u = Math.max(1e-7, rng());
+      return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(6.283185307 * rng());
+    }
+
+    const rgbCache = new Map();
+    function toRgbStr(r, g, b) {
+      const rr = (clamp(r, 0, 1) * 255) | 0;
+      const gg = (clamp(g, 0, 1) * 255) | 0;
+      const bb = (clamp(b, 0, 1) * 255) | 0;
+      const key = (rr << 16) | (gg << 8) | bb;
+      let s = rgbCache.get(key);
+      if (!s) {
+        s = `rgb(${rr},${gg},${bb})`;
+        if (rgbCache.size < 4096) rgbCache.set(key, s);
+      }
+      return s;
+    }
+
+    function buildRose() {
+      const rngR = mulberry32(3);
+      const nu = 32, nv = 850, total = nu * nv;
+      const px = new Float32Array(total);
+      const py = new Float32Array(total);
+      const pz = new Float32Array(total);
+      const nx = new Float32Array(total);
+      const ny = new Float32Array(total);
+      const nz = new Float32Array(total);
+      const thArr = new Float32Array(total);
+      const rArr = new Float32Array(total);
+      const seedArr = new Uint16Array(total);
+
+      const rawX = new Float32Array(total);
+      const rawY = new Float32Array(total);
+      const rawZ = new Float32Array(total);
+
+      for (let j = 0; j < nv; j++) {
+        const th = -2 * Math.PI + (17 * Math.PI * j) / (nv - 1);
+        const phi = (Math.PI / 2) * Math.exp(-th / (8 * Math.PI));
+        const modVal = (((3.6 * th) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+        const X = 1 - 0.5 * Math.pow(1.25 * Math.pow(1 - modVal / Math.PI, 2) - 0.25, 2);
+        const sinPhi = Math.sin(phi), cosPhi = Math.cos(phi);
+        const sinTh = Math.sin(th), cosTh = Math.cos(th);
+        for (let i = 0; i < nu; i++) {
+          const x = i / (nu - 1);
+          const y = 1.95653 * x * x * Math.pow(1.27689 * x - 1, 2) * sinPhi;
+          const rad = X * (x * sinPhi + y * cosPhi);
+          const h = X * (x * cosPhi - y * sinPhi);
+          const idx = j * nu + i;
+          rawX[idx] = rad * sinTh;
+          rawY[idx] = h;
+          rawZ[idx] = rad * cosTh;
+          px[idx] = rawX[idx];
+          py[idx] = rawY[idx];
+          pz[idx] = rawZ[idx];
+          thArr[idx] = th;
+          rArr[idx] = x;
+          seedArr[idx] = (rngR() * 10000) | 0;
+        }
+      }
+
+      for (let j = 0; j < nv; j++) {
+        const j1 = Math.min(nv - 1, j + 1), j0 = Math.max(0, j - 1);
+        const dvScale = (j > 0 && j < nv - 1) ? 0.5 : 1.0;
+        for (let i = 0; i < nu; i++) {
+          const i1 = Math.min(nu - 1, i + 1), i0 = Math.max(0, i - 1);
+          const duScale = (i > 0 && i < nu - 1) ? 0.5 : 1.0;
+          const idx = j * nu + i;
+
+          const dux = (rawX[j * nu + i1] - rawX[j * nu + i0]) * duScale;
+          const duy = (rawY[j * nu + i1] - rawY[j * nu + i0]) * duScale;
+          const duz = (rawZ[j * nu + i1] - rawZ[j * nu + i0]) * duScale;
+
+          const dvx = (rawX[j1 * nu + i] - rawX[j0 * nu + i]) * dvScale;
+          const dvy = (rawY[j1 * nu + i] - rawY[j0 * nu + i]) * dvScale;
+          const dvz = (rawZ[j1 * nu + i] - rawZ[j0 * nu + i]) * dvScale;
+
+          let cx = duy * dvz - duz * dvy;
+          let cy = duz * dvx - dux * dvz;
+          let cz = dux * dvy - duy * dvx;
+          const len = Math.hypot(cx, cy, cz) + 1e-9;
+          nx[idx] = cx / len;
+          ny[idx] = cy / len;
+          nz[idx] = cz / len;
+        }
+      }
+
+      return { total, px, py, pz, nx, ny, nz, thArr, rArr, seedArr };
+    }
+
+    const ROSE = buildRose();
+    const rng5 = mulberry32(5);
+
+    const frameEl = document.getElementById("phone-frame");
+    const canvas = document.getElementById("scene");
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const glowCanvas = document.createElement("canvas");
+    const glowCtx = glowCanvas.getContext("2d", { alpha: false });
+    const inkCanvas = document.createElement("canvas");
+    inkCanvas.height = 180;
+    const inkCtx = inkCanvas.getContext("2d");
+    const penCanvas = document.createElement("canvas");
+    penCanvas.height = 180;
+    const penCtx = penCanvas.getContext("2d");
+
+    let W = 450, H = 975, COLS = 64, ROWS = 75, CELLS = COLS * ROWS, OX = 0;
+    let EC = 32, ER = 38, HEAD_X = 225, HEAD_Y = 310, STEM_BOTTOM = 720, WORD_Y = 740;
+    let noiseArr, birthArr, meltArr, velXArr, velYArr, stars;
+    let gridChar, gridR, gridG, gridB, zBuf;
+    let petalIdx = new Int32Array(ROSE.total);
+    let petalLum = new Float32Array(ROSE.total);
+    let inkData, inkX0 = 0, inkX1 = 100, msgFontSize = 34;
+
+    function rebuildInkMask() {
+      inkCanvas.width = W;
+      penCanvas.width = W;
+      inkCtx.clearRect(0, 0, W, 180);
+      msgFontSize = Math.round(clamp((W * 0.88) / 14.5, 20, 38));
+      inkCtx.font = `400 ${msgFontSize}px ${SCRIPT_STACK}`;
+      inkCtx.textAlign = "center";
+      inkCtx.textBaseline = "middle";
+      inkCtx.fillStyle = "#fff";
+      inkCtx.fillText(MESSAGE, W / 2, 90);
+
+      inkData = inkCtx.getImageData(0, 0, W, 180).data;
+      inkX0 = W; inkX1 = 0;
+      for (let x = 0; x < W; x++) {
+        for (let y = 0; y < 180; y++) {
+          if (inkData[(y * W + x) * 4 + 3] > 25) {
+            if (x < inkX0) inkX0 = x;
+            if (x > inkX1) inkX1 = x;
+          }
+        }
+      }
+      if (inkX0 > inkX1) { inkX0 = W * 0.15; inkX1 = W * 0.85; }
+    }
+
+    function resizeScene() {
+      const rect = frameEl.getBoundingClientRect();
+      const fw = Math.max(280, rect.width || 450);
+      const fh = Math.max(520, rect.height || 975);
+      const maxDim = 975;
+      const scale = Math.min(1, maxDim / Math.max(fw, fh));
+      W = Math.round(fw * scale);
+      H = Math.round(fh * scale);
+      canvas.width = W;
+      canvas.height = H;
+
+      glowCanvas.width = Math.max(1, (W / 6) | 0);
+      glowCanvas.height = Math.max(1, (H / 6) | 0);
+
+      COLS = Math.max(30, (W / CW) | 0);
+      ROWS = Math.max(32, (H / CH) | 0);
+      CELLS = COLS * ROWS;
+      OX = ((W - COLS * CW) / 2) | 0;
+
+      EC = (COLS / 2) | 0;
+      ER = clamp(Math.round((ROWS - OY) * 0.46), EH + 2, ROWS - EH - 2);
+      HEAD_X = W / 2;
+      HEAD_Y = H * 0.30;
+      STEM_BOTTOM = H * 0.72;
+      WORD_Y = Math.max(0, Math.min(H - 180, (H * 0.73) | 0));
+
+      noiseArr = new Float32Array(CELLS);
+      birthArr = new Float32Array(CELLS);
+      meltArr = new Float32Array(CELLS);
+      velXArr = new Float32Array(CELLS);
+      velYArr = new Float32Array(CELLS);
+
+      const rngG = mulberry32(3);
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const idx = r * COLS + c;
+          const n = rngG();
+          noiseArr[idx] = n;
+          birthArr[idx] = T_ENVELOPE + 1.7 * (c - EC + EW) / (2 * EW) + 0.25 * n;
+          const dist = Math.hypot((c - EC) / EW, (r - ER) / EH);
+          meltArr[idx] = T_DISSOLVE + 1.0 * dist + 0.3 * n;
+          velXArr[idx] = (c - EC) * 0.06 + randn(rngG) * 1.5;
+          velYArr[idx] = (r - ER) * 0.05 + (-1.5 + randn(rngG) * 1.5);
+        }
+      }
+
+      const starCount = Math.min(140, Math.max(50, ((COLS * ROWS) / 45) | 0));
+      stars = Array.from({ length: starCount }, () => ({
+        r: (rngG() * ROWS) | 0,
+        c: (rngG() * COLS) | 0,
+        ph: rngG() * 6.28,
+        ch: ".·+*"[(rngG() * 4) | 0]
+      }));
+
+      gridChar = new Array(CELLS);
+      gridR = new Float32Array(CELLS);
+      gridG = new Float32Array(CELLS);
+      gridB = new Float32Array(CELLS);
+      zBuf = new Float32Array(CELLS);
+
+      rebuildInkMask();
+    }
+
+    function put(r, c, ch, cr, cg, cb, onlyEmpty = false) {
+      if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
+      const idx = r * COLS + c;
+      if (onlyEmpty && gridChar[idx] !== " ") return;
+      gridChar[idx] = ch;
+      gridR[idx] = cr;
+      gridG[idx] = cg;
+      gridB[idx] = cb;
+    }
+
+    let startTime = performance.now();
+    let forcedClickTime = null;
+    let lastFrameTime = 0;
+
+    function currentSimTime(now) {
+      const raw = (now - startTime) / 1000;
+      const looped = raw % (DURATION + 2.0);
+      if (forcedClickTime !== null && looped < T_CLICK) {
+        return Math.max(looped, T_CLICK);
+      }
+      return looped;
+    }
+
+    function drawCursor(t) {
+      if (!(T_CURSOR <= t && t < T_FLAP + 1.2)) return;
+      const targetX = OX + EC * CW + CW / 2;
+      const targetY = OY + (ER + 1.5) * CH;
+      const startX = W + 30.0;
+      const startY = H * 0.72;
+      const a = smooth(T_CURSOR, T_CLICK - 0.2, t);
+      let px = startX + (targetX - startX) * a;
+      let py = startY + (targetY - startY) * a - 38 * Math.sin(Math.PI * a);
+      if (t > T_FLAP) {
+        const leave = smooth(T_FLAP, T_FLAP + 1.2, t);
+        px += 160 * leave;
+        py += 0.7 * 160 * leave;
+      }
+      const e = 1.05 * (T_CLICK <= t && t < T_CLICK + 0.18 ? 0.8 : 1.0);
+      const shape = [[0, 0], [0, 26], [7, 20], [12, 31], [16, 29], [11, 19], [19, 19]];
+
+      ctx.beginPath();
+      shape.forEach(([sx, sy], idx) => {
+        const x = px + sx * e, y = py + sy * e;
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.closePath();
+      ctx.fillStyle = "rgb(250,250,250)";
+      ctx.strokeStyle = "rgb(20,20,20)";
+      ctx.lineWidth = 1.5;
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    function drawHandwrite(t) {
+      if (t < T_WORD) return;
+      const p = smooth(T_WORD, T_WORD + 2.4, t);
+      const edge = inkX0 + (inkX1 - inkX0 + 24) * p;
+      const beat = 1 + 0.08 * Math.sin(6 * t) * smooth(T_WORD + 2.4, T_WORD + 3.0, t);
+
+      penCtx.clearRect(0, 0, W, 180);
+      penCtx.save();
+      penCtx.beginPath();
+      penCtx.rect(0, 0, Math.max(0, edge), 180);
+      penCtx.clip();
+      penCtx.font = `400 ${msgFontSize}px ${SCRIPT_STACK}`;
+      penCtx.textAlign = "center";
+      penCtx.textBaseline = "middle";
+      penCtx.fillStyle = toRgbStr(1.0 * beat, 0.22 * beat, 0.32 * beat);
+      penCtx.fillText(MESSAGE, W / 2, 90);
+      penCtx.restore();
+
+      if (p < 1) {
+        const c = Math.min(edge | 0, inkX1);
+        let sumY = 0, cnt = 0;
+        for (let y = 0; y < 180; y++) {
+          for (let dx = -3; dx <= 0; dx++) {
+            const xx = c + dx;
+            if (xx >= 0 && xx < W && inkData[(y * W + xx) * 4 + 3] > 76) {
+              sumY += y;
+              cnt++;
+            }
+          }
+        }
+        if (cnt > 0) {
+          const yy = sumY / cnt;
+          const grad = penCtx.createRadialGradient(c, yy, 0, c, yy, 12);
+          grad.addColorStop(0, "rgba(255, 220, 228, 0.95)");
+          grad.addColorStop(1, "rgba(255, 90, 120, 0)");
+          penCtx.fillStyle = grad;
+          penCtx.beginPath();
+          penCtx.arc(c, yy, 12, 0, Math.PI * 2);
+          penCtx.fill();
+        }
+      }
+
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.drawImage(penCanvas, 0, WORD_Y);
+      ctx.restore();
+    }
+
+    function renderFrame(t) {
+      gridChar.fill(" ");
+      const opening = smooth(T_FLAP, T_FLAP + 1.2, t);
+
+      if (t < T_DISSOLVE + 3) {
+        const tip = TIP * (1 - 2 * opening);
+        const g = opening > 0.3 && t < T_DISSOLVE + 1.5
+          ? smooth(T_FLAP + 0.4, T_DISSOLVE, t) * (1 - smooth(T_DISSOLVE, T_DISSOLVE + 1.5, t))
+          : 0;
+
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            const gIdx = r * COLS + c;
+            const age = t - birthArr[gIdx];
+            if (age < 0) continue;
+
+            const u = (c - EC) / EW;
+            const v = (r - (ER - EH)) / (2 * EH);
+            const inside = Math.abs(u) <= 1 && v >= 0 && v <= 1;
+            const topEdge = TIP * (1 - Math.abs(u));
+            const bottomEdge = 1 - 0.45 * (1 - Math.abs(u));
+
+            let flap = false;
+            if (tip >= 0) flap = Math.abs(u) <= 1 && v >= 0 && v < tip * (1 - Math.abs(u));
+            else flap = Math.abs(u) <= 1 && v < 0 && v > tip * (1 - Math.abs(u));
+            if (!inside && !flap) continue;
+
+            let lum = 0;
+            if (inside) lum = 0.5;
+            if (inside && v > bottomEdge) lum = 0.34;
+            if (inside && v < topEdge) lum = opening === 0 ? 0.62 : 0.25;
+            if (flap) lum = tip >= 0 ? 0.9 : 0.38;
+
+            const n = noiseArr[gIdx];
+            lum *= 0.85 + 0.3 * n;
+
+            const lvl = clamp((lum * 5) | 0, 0, 4);
+            const lvlChars = LEVELS[lvl];
+            let ch = lvlChars[((n * 997) | 0) % lvlChars.length];
+            let cr = PAPER[0] * lum, cg = PAPER[1] * lum, cb = PAPER[2] * lum;
+
+            if (age < 0.3) {
+              const hiChars = LEVELS[4];
+              ch = hiChars[((rng5() * 100) | 0) % hiChars.length];
+              cr = HEART_PINK[0] * 1.4; cg = HEART_PINK[1] * 1.4; cb = HEART_PINK[2] * 1.4;
+            }
+
+            const fold = inside && Math.abs(v - bottomEdge) * 2 * EH < 0.9 && Math.abs(u) < 0.98;
+            const flapEdge = flap && Math.abs(v - tip * (1 - Math.abs(u))) * 2 * EH < 1.1;
+            if (fold || flapEdge) ch = " ";
+
+            const border = inside && (
+              Math.abs(Math.abs(u) - 1) * EW < 0.5 ||
+              v * 2 * EH < 0.5 ||
+              (1 - v) * 2 * EH < 0.5
+            );
+            if (border) {
+              ch = "/";
+              cr = PAPER[0] * 0.8; cg = PAPER[1] * 0.8; cb = PAPER[2] * 0.8;
+            }
+
+            if (g > 0 && Math.hypot((c - EC) / EW, (r - (ER - EH)) / EH) < 0.8) {
+              cr += HEART_PINK[0] * 0.35 * g;
+              cg += HEART_PINK[1] * 0.35 * g;
+              cb += HEART_PINK[2] * 0.35 * g;
+            }
+
+            if (t < meltArr[gIdx]) {
+              put(r, c, ch, cr, cg, cb);
+            } else {
+              const a = t - meltArr[gIdx];
+              const pc = Math.round(c + velXArr[gIdx] * a * 2.0);
+              const pr = Math.round(r + velYArr[gIdx] * a * 2.0 + 5 * a * a);
+              const f = Math.pow(clamp(1 - a / 1.1, 0, 1), 1.5);
+              const mix = 0.4 * f * (1 - f);
+              put(
+                pr, pc, ch,
+                cr * f * 1.3 + HEART_PINK[0] * mix,
+                cg * f * 1.3 + HEART_PINK[1] * mix,
+                cb * f * 1.3 + HEART_PINK[2] * mix
+              );
+            }
+          }
+        }
+      }
+
+      if (T_HEART <= t && t < T_CLICK + 1.6) {
+        const appear = smooth(T_HEART, T_HEART + 0.6, t);
+        const hover = smooth(T_CLICK - 0.6, T_CLICK - 0.1, t);
+        const scale = Math.max(0.05, t >= T_CLICK ? 1.12 : appear * (1 + 0.05 * Math.sin(t * 6) + 0.12 * hover));
+        const rMin = Math.max(0, Math.floor(ER + 1.5 - 8 * scale));
+        const rMax = Math.min(ROWS - 1, Math.ceil(ER + 1.5 + 8 * scale));
+        const cMin = Math.max(0, Math.floor(EC - 12 * scale));
+        const cMax = Math.min(COLS - 1, Math.ceil(EC + 12 * scale));
+        const clicked = t >= T_CLICK + 0.15;
+        const a = t - T_CLICK - 0.15;
+        const mult = 1.4 + 0.6 * hover;
+        const fade = clicked ? Math.max(0, 1 - a / 1.4) : 1;
+
+        for (let r = rMin; r <= rMax; r++) {
+          for (let c = cMin; c <= cMax; c++) {
+            const x = (c - EC) / (7.5 * scale);
+            const y = -(r - (ER + 1.5)) / (5.2 * scale);
+            const val = Math.pow(x * x + y * y - 1, 3) - x * x * Math.pow(y, 3);
+            if (val <= 0) {
+              const n = noiseArr[r * COLS + c];
+              const mix = clamp((y + 1) / 2.2, 0, 1);
+              const cr = (HEART_PINK[0] * mix + VIOLET[0] * (1 - mix)) * mult * fade;
+              const cg = (HEART_PINK[1] * mix + VIOLET[1] * (1 - mix)) * mult * fade;
+              const cb = (HEART_PINK[2] * mix + VIOLET[2] * (1 - mix)) * mult * fade;
+              const hiChars = LEVELS[4];
+              const ch = n > 0.82 ? "♥" : hiChars[((n * 997) | 0) % hiChars.length];
+
+              if (!clicked) {
+                put(r, c, ch, cr, cg, cb);
+              } else {
+                const ang = n * 6.28 + c * 0.3;
+                const pc = Math.round(c + Math.cos(ang) * a * 16 * (0.5 + n));
+                const pr = Math.round(r + Math.sin(ang) * a * 12 * (0.5 + n) + 10 * a * a);
+                put(pr, pc, ch, cr, cg, cb);
+              }
+            }
+          }
+        }
+      }
+
+      if (T_CLICK <= t && t < T_CLICK + 0.9) {
+        const a = (t - T_CLICK) / 0.9;
+        const fade = 1.5 * (1 - a);
+        for (let i = 0; i < 64; i++) {
+          const ang = (2 * Math.PI * i) / 63;
+          put(
+            Math.round(ER + 1.5 + Math.sin(ang) * a * 12),
+            Math.round(EC + Math.cos(ang) * a * 15),
+            "·",
+            HEART_PINK[0] * fade, HEART_PINK[1] * fade, HEART_PINK[2] * fade
+          );
+        }
+      }
+
+      if (t >= T_STEM) {
+        const grow = smooth(T_STEM, T_STEM + 1.3, t);
+        const spanY = Math.max(40, STEM_BOTTOM - HEAD_Y - 28);
+        const ys = [];
+        for (let y = STEM_BOTTOM; y > STEM_BOTTOM - spanY * grow; y -= CH / 2) {
+          ys.push(y);
+        }
+        for (let i = 0; i < ys.length; i++) {
+          const y = ys[i];
+          const x = HEAD_X + 10 * Math.sin((y - HEAD_Y) / 85);
+          const xPrev = HEAD_X + 10 * Math.sin((ys[Math.max(0, i - 1)] - HEAD_Y) / 85);
+          const xNext = HEAD_X + 10 * Math.sin((ys[Math.min(ys.length - 1, i + 1)] - HEAD_Y) / 85);
+          const slope = (i > 0 && i < ys.length - 1) ? (xNext - xPrev) * 0.5 : (xNext - xPrev);
+          const ch = Math.abs(slope) < 1.2 ? "|" : (slope > 0 ? "/" : "\\");
+          put(Math.round((y - OY) / CH), Math.round((x - OX) / CW), ch, GREEN[0] * 0.9, GREEN[1] * 0.9, GREEN[2] * 0.9);
+        }
+
+        const leafY1 = HEAD_Y + spanY * 0.65;
+        const leafY2 = HEAD_Y + spanY * 0.40;
+        const leaves = [[leafY1, -1, T_STEM + 0.8], [leafY2, 1, T_STEM + 1.1]];
+        for (let li = 0; li < leaves.length; li++) {
+          const [yb, side, startT] = leaves[li];
+          const f = smooth(startT, startT + 0.7, t);
+          if (f <= 0) continue;
+          const xb = HEAD_X + 10 * Math.sin((yb - HEAD_Y) / 85);
+          for (let si = 0; si < 16; si++) {
+            const s = si / 15;
+            for (let wi = 0; wi < 4; wi++) {
+              const w = -1 + (2 * wi) / 3;
+              const lx = xb + side * s * 62 * f;
+              const ly = yb - s * 30 * f + w * 9 * f * Math.sin(Math.PI * s);
+              const ch = Math.abs(w) < 0.25 ? "-" : (side > 0 ? "/" : "\\");
+              const lum = (0.5 + 0.5 * (1 - Math.abs(w))) * 0.9;
+              put(Math.round((ly - OY) / CH), Math.round((lx - OX) / CW), ch, GREEN[0] * lum, GREEN[1] * lum, GREEN[2] * lum);
+            }
+          }
+        }
+
+        const bloom = smooth(T_BLOOM, T_BLOOM + 3.5, t);
+        if (bloom > 0) {
+          zBuf.fill(-1e9);
+          const thMin = 15 * Math.PI - bloom * 15.6 * Math.PI;
+          const baseScale = clamp(W * 0.28, 72, 118);
+          const scale = baseScale * (0.35 + 0.65 * bloom);
+          const cy = Math.cos(TILT), sy = Math.sin(TILT);
+          const ca = Math.cos(t * 0.45), sa = Math.sin(t * 0.45);
+          const lLen = Math.hypot(-0.4, 0.7, 0.6);
+          const lx = -0.4 / lLen, ly = 0.7 / lLen, lz = 0.6 / lLen;
+
+          let pCount = 0;
+          for (let idx = 0; idx < ROSE.total; idx++) {
+            if (ROSE.thArr[idx] < thMin) continue;
+            const px0 = ROSE.px[idx], py0 = ROSE.py[idx], pz0 = ROSE.pz[idx];
+            const nx0 = ROSE.nx[idx], ny0 = ROSE.ny[idx], nz0 = ROSE.nz[idx];
+
+            const yx = px0 * ca + pz0 * sa;
+            const yz = -px0 * sa + pz0 * ca;
+            const ry = py0 * cy - yz * sy - 0.45;
+            const rz = py0 * sy + yz * cy;
+
+            const rnx = nx0 * ca + nz0 * sa;
+            const rnz = -nx0 * sa + nz0 * ca;
+            const ty = ny0 * cy - rnz * sy;
+            const tz = ny0 * sy + rnz * cy;
+
+            const sProj = scale * 6 / (6 - rz);
+            const ix = ((HEAD_X + yx * sProj - OX) / CW) | 0;
+            const iy = ((HEAD_Y - ry * sProj - OY) / CH) | 0;
+
+            if (ix < 0 || ix >= COLS || iy < 0 || iy >= ROWS) continue;
+            const cIdx = iy * COLS + ix;
+            if (rz > zBuf[cIdx]) {
+              zBuf[cIdx] = rz;
+              const rim = ROSE.rArr[idx];
+              const ndotl = Math.abs(rnx * lx + ty * ly + tz * lz);
+              const lum = (0.15 + 0.7 * Math.pow(ndotl, 1.5)) * (0.35 + 0.65 * rim * rim) + 0.5 * Math.pow(rim, 8);
+              petalIdx[pCount] = idx;
+              petalLum[pCount] = lum;
+              pCount++;
+            }
+          }
+
+          for (let k = 0; k < pCount; k++) {
+            const idx = petalIdx[k];
+            const lum = petalLum[k];
+            const px0 = ROSE.px[idx], py0 = ROSE.py[idx], pz0 = ROSE.pz[idx];
+            const yx = px0 * ca + pz0 * sa;
+            const yz = -px0 * sa + pz0 * ca;
+            const ry = py0 * cy - yz * sy - 0.45;
+            const rz = py0 * sy + yz * cy;
+            const sProj = scale * 6 / (6 - rz);
+            const ix = ((HEAD_X + yx * sProj - OX) / CW) | 0;
+            const iy = ((HEAD_Y - ry * sProj - OY) / CH) | 0;
+            if (ix < 0 || ix >= COLS || iy < 0 || iy >= ROWS) continue;
+            const cIdx = iy * COLS + ix;
+            if (zBuf[cIdx] !== rz) continue;
+
+            let frontDiff = 0;
+            if (ix + 1 < COLS) frontDiff = Math.max(frontDiff, zBuf[iy * COLS + ix + 1] - rz);
+            if (iy + 1 < ROWS) frontDiff = Math.max(frontDiff, zBuf[(iy + 1) * COLS + ix] - rz);
+            if (ix - 1 >= 0) frontDiff = Math.max(frontDiff, zBuf[iy * COLS + ix - 1] - rz);
+            if (iy - 1 >= 0) frontDiff = Math.max(frontDiff, zBuf[(iy - 1) * COLS + ix] - rz);
+
+            const gap = frontDiff > 0.09;
+            const lvl = clamp((lum / 0.24) | 0, 0, 4);
+            const lvlChars = LEVELS[lvl];
+            const ch = gap ? "." : lvlChars[ROSE.seedArr[idx] % lvlChars.length];
+            const hiAdd = Math.max(0, lum - 0.8);
+            let cr = (RED[0] * lum + 0.5 * hiAdd) * 1.15;
+            let cg = (RED[1] * lum + 0.25 * hiAdd) * 1.15;
+            let cb = (RED[2] * lum + 0.3 * hiAdd) * 1.15;
+            if (gap) { cr *= 0.3; cg *= 0.3; cb *= 0.3; }
+            put(iy, ix, ch, cr, cg, cb);
+          }
+
+          if (pCount > 0) {
+            const spCount = Math.min(pCount, 4);
+            for (let s = 0; s < spCount; s++) {
+              const idx = petalIdx[(rng5() * pCount) | 0];
+              const px0 = ROSE.px[idx], py0 = ROSE.py[idx], pz0 = ROSE.pz[idx];
+              const yx = px0 * ca + pz0 * sa;
+              const yz = -px0 * sa + pz0 * ca;
+              const ry = py0 * cy - yz * sy - 0.45;
+              const rz = py0 * sy + yz * cy;
+              const sProj = scale * 6 / (6 - rz);
+              put(((HEAD_Y - ry * sProj - OY) / CH) | 0, ((HEAD_X + yx * sProj - OX) / CW) | 0, "*", 1.6, 1.0, 1.1);
+            }
+          }
+        }
+      }
+
+      for (let i = 0; i < stars.length; i++) {
+        const st = stars[i];
+        const b = 0.12 + 0.12 * Math.sin(2 * t + st.ph);
+        put(st.r, st.c, st.ch, b, b, b, true);
+      }
+
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, W, H);
+      ctx.font = `bold ${CH}px Consolas, "Courier New", monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      let lastColor = "";
+      for (let r = 0; r < ROWS; r++) {
+        const py = OY + r * CH + CH / 2;
+        const rowOffset = r * COLS;
+        for (let c = 0; c < COLS; c++) {
+          const idx = rowOffset + c;
+          const ch = gridChar[idx];
+          if (ch === " ") continue;
+          const colStr = toRgbStr(gridR[idx], gridG[idx], gridB[idx]);
+          if (colStr !== lastColor) {
+            ctx.fillStyle = colStr;
+            lastColor = colStr;
+          }
+          ctx.fillText(ch, OX + c * CW + CW / 2, py);
+        }
+      }
+
+      glowCtx.drawImage(canvas, 0, 0, glowCanvas.width, glowCanvas.height);
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = 0.22;
+      ctx.drawImage(glowCanvas, 0, 0, W, H);
+      ctx.restore();
+
+      drawCursor(t);
+      drawHandwrite(t);
+    }
+
+    function loop(now) {
+      if (now - lastFrameTime >= 1000 / FPS - 1.5) {
+        lastFrameTime = now;
+        renderFrame(currentSimTime(now));
+      }
+      requestAnimationFrame(loop);
+    }
+
+    const fsBtn = document.getElementById("fs-btn");
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    }
+    function syncFullscreenButton() {
+      fsBtn.textContent = document.fullscreenElement ? "✕ Exit Fullscreen" : "⛶ Fullscreen";
+    }
+
+    fsBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleFullscreen();
+    });
+    document.addEventListener("fullscreenchange", syncFullscreenButton);
+    window.addEventListener("resize", resizeScene);
+
+    canvas.addEventListener("click", () => {
+      const t = currentSimTime(performance.now());
+      if (t < T_CLICK) forcedClickTime = T_CLICK;
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "r" || e.key === "R") {
+        startTime = performance.now();
+        forcedClickTime = null;
+      } else if (e.key === "f" || e.key === "F") {
+        toggleFullscreen();
+      }
+    });
+
+    resizeScene();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
